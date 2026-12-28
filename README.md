@@ -62,3 +62,12 @@ Run executable from `build`.
 - `tests/`: run with `ctest --test-dir out/build/dx12 --output-on-failure`
 
 Physics, audio, assets and tools in `engine/src` are still unbuilt scaffolds. This repository contains no game.
+
+## Building and controls
+
+```
+cmake -S . -B out/build
+cmake --build out/build --config Release
+```
+
+Sandbox keys: F2 VSync, F3 stress test, F11 fullscreen, Esc quit. Benchmark Release builds only.

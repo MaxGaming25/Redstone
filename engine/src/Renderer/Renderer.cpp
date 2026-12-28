@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <vector>
 
@@ -23,18 +24,23 @@ namespace Renderer {
 namespace {
 
 constexpr UINT kFrames = 3;
+constexpr UINT kMaxInstances = 100000;
 constexpr DXGI_FORMAT kColorFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
 constexpr DXGI_FORMAT kDepthFormat = DXGI_FORMAT_D32_FLOAT;
 
 const char* kShader = R"(
-cbuffer Draw : register(b0) { row_major float4x4 mvp; row_major float4x4 model; };
+cbuffer Frame : register(b0) { row_major float4x4 viewProjection; };
 Texture2D albedo : register(t0);
 SamplerState linearWrap : register(s0);
-struct In { float3 pos : POSITION; float3 normal : NORMAL; float2 uv : TEXCOORD; };
+struct In {
+  float3 pos : POSITION; float3 normal : NORMAL; float2 uv : TEXCOORD;
+  float4 m0 : MODEL0; float4 m1 : MODEL1; float4 m2 : MODEL2; float4 m3 : MODEL3;
+};
 struct Out { float4 pos : SV_Position; float3 normal : NORMAL; float2 uv : TEXCOORD; };
 Out VSMain(In v) {
   Out o;
-  o.pos = mul(float4(v.pos, 1), mvp);
+  const float4x4 model = float4x4(v.m0, v.m1, v.m2, v.m3);
+  o.pos = mul(mul(float4(v.pos, 1), model), viewProjection);
   o.normal = mul(v.normal, (float3x3)model);
   o.uv = v.uv;
   return o;
@@ -173,10 +179,20 @@ struct Renderer::Impl {
   int height = 0;
   Math::Mat4 viewProjection = Math::Mat4::Identity();
   D3D12_VERTEX_BUFFER_VIEW vertexView{};
+  // One model matrix per cube, one buffer per frame in flight, always mapped.
+  ComPtr<ID3D12Resource> instanceBuffers[kFrames];
+  Math::Mat4* instances[kFrames]{};
+  UINT instanceCount = 0;
 
   bool Check(HRESULT hr, const char* what) {
     if (SUCCEEDED(hr)) return true;
-    if (error.empty()) error = std::string(what) + " failed (HRESULT " + std::to_string(static_cast<long>(hr)) + ")";
+    if (error.empty()) {
+      const HRESULT reason = device ? device->GetDeviceRemovedReason() : S_OK;
+      char text[256];
+      std::snprintf(text, sizeof(text), "%s failed (HRESULT 0x%08lX, device status 0x%08lX)", what,
+                    static_cast<unsigned long>(hr), static_cast<unsigned long>(reason));
+      error = text;
+    }
     return false;
   }
 
@@ -266,7 +282,7 @@ struct Renderer::Impl {
     range.NumDescriptors = 1;
     D3D12_ROOT_PARAMETER params[2]{};
     params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-    params[0].Constants.Num32BitValues = 32;
+    params[0].Constants.Num32BitValues = 16;
     params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     params[1].DescriptorTable.NumDescriptorRanges = 1;
     params[1].DescriptorTable.pDescriptorRanges = &range;
@@ -304,7 +320,11 @@ struct Renderer::Impl {
     const D3D12_INPUT_ELEMENT_DESC layout[] = {
         {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
         {"NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 12, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
-        {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 24, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0}};
+        {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 24, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+        {"MODEL", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, 0, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1},
+        {"MODEL", 1, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, 16, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1},
+        {"MODEL", 2, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, 32, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1},
+        {"MODEL", 3, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, 48, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1}};
     D3D12_GRAPHICS_PIPELINE_STATE_DESC p{};
     p.pRootSignature = rootSignature.Get();
     p.VS = {vs->GetBufferPointer(), vs->GetBufferSize()};
@@ -317,7 +337,7 @@ struct Renderer::Impl {
     p.DepthStencilState.DepthEnable = TRUE;
     p.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
     p.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS;
-    p.InputLayout = {layout, 3};
+    p.InputLayout = {layout, 7};
     p.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
     p.NumRenderTargets = 1;
     p.RTVFormats[0] = kColorFormat;
@@ -346,6 +366,15 @@ struct Renderer::Impl {
     std::memcpy(mapped, vertices.data(), bytes);
     vertexBuffer->Unmap(0, nullptr);
     vertexView = {vertexBuffer->GetGPUVirtualAddress(), bytes, sizeof(Vertex)};
+
+    for (UINT i = 0; i < kFrames; ++i) {
+      void* memory = nullptr;
+      if (!CreateUploadBuffer(sizeof(Math::Mat4) * kMaxInstances, instanceBuffers[i]) ||
+          !Check(instanceBuffers[i]->Map(0, nullptr, &memory), "Map instances")) {
+        return false;
+      }
+      instances[i] = static_cast<Math::Mat4*>(memory);
+    }
 
     Image image;
     if (!LoadImageWic(texturePath, image)) image = CheckerImage();  // Pink checker means the file was not found.
@@ -549,6 +578,7 @@ bool Renderer::BeginFrame() {
   r.list->SetGraphicsRootDescriptorTable(1, r.srvHeap->GetGPUDescriptorHandleForHeapStart());
   r.list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
   r.list->IASetVertexBuffers(0, 1, &r.vertexView);
+  r.instanceCount = 0;
   return true;
 }
 
@@ -558,13 +588,21 @@ void Renderer::SetCamera(const Math::Mat4& view, float fovY) {
 }
 
 void Renderer::DrawCube(const Math::Mat4& model) {
-  const Math::Mat4 constants[2] = {model * impl_->viewProjection, model};
-  impl_->list->SetGraphicsRoot32BitConstants(0, 32, constants, 0);
-  impl_->list->DrawInstanced(36, 1, 0, 0);
+  // Only collected here. EndFrame draws every cube with one draw call.
+  Impl& r = *impl_;
+  if (r.instanceCount < kMaxInstances) r.instances[r.frameIndex][r.instanceCount++] = model;
 }
 
 bool Renderer::EndFrame() {
   Impl& r = *impl_;
+  if (r.instanceCount > 0) {
+    const D3D12_VERTEX_BUFFER_VIEW view{r.instanceBuffers[r.frameIndex]->GetGPUVirtualAddress(),
+                                        r.instanceCount * static_cast<UINT>(sizeof(Math::Mat4)),
+                                        static_cast<UINT>(sizeof(Math::Mat4))};
+    r.list->IASetVertexBuffers(1, 1, &view);
+    r.list->SetGraphicsRoot32BitConstants(0, 16, &r.viewProjection, 0);
+    r.list->DrawInstanced(36, r.instanceCount, 0, 0);
+  }
   const auto barrier = Transition(r.targets[r.frameIndex].Get(), D3D12_RESOURCE_STATE_RENDER_TARGET,
                                   D3D12_RESOURCE_STATE_PRESENT);
   r.list->ResourceBarrier(1, &barrier);

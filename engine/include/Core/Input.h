@@ -8,7 +8,7 @@ namespace Core {
 namespace Key {
 constexpr int MouseLeft = 0x01, MouseRight = 0x02, Tab = 0x09, Enter = 0x0D, Shift = 0x10;
 constexpr int Escape = 0x1B, Space = 0x20, Up = 0x26, Down = 0x28;
-constexpr int F1 = 0x70, F10 = 0x79, LeftBracket = 0xDB, RightBracket = 0xDD;
+constexpr int F1 = 0x70, F3 = 0x72, F10 = 0x79, LeftBracket = 0xDB, RightBracket = 0xDD;
 }  // namespace Key
 
 class InputState {

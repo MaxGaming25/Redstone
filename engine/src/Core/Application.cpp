@@ -8,6 +8,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <filesystem>
 #include <thread>
 
 namespace Core {
@@ -25,7 +26,13 @@ int RunLoop(IGame& game, const AppConfig& config) {
     MessageBoxA(nullptr, renderer.Error().c_str(), "Redstone renderer error", MB_OK | MB_ICONERROR);
     return 1;
   };
-  if (!renderer.Initialize(window.Handle(), config.texturePath)) return fail();
+  std::filesystem::path texture = config.texturePath;
+  if (texture.is_relative()) {
+    wchar_t exe[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    texture = std::filesystem::path(exe).parent_path() / texture;
+  }
+  if (!renderer.Initialize(window.Handle(), texture.wstring())) return fail();
 
   game.Initialize();
 
@@ -39,6 +46,8 @@ int RunLoop(IGame& game, const AppConfig& config) {
   int lastHeight = 0;
   bool f2WasDown = false;
   bool f11WasDown = false;
+  bool hadFocus = true;
+  bool skipSample = false;
 
   while (window.PumpEvents() && !game.ShouldQuit()) {
     renderer.WaitForFrame();
@@ -90,9 +99,15 @@ int RunLoop(IGame& game, const AppConfig& config) {
       stats.Reset();
       warmup = 60;
     }
+    // Windows slows background windows down, so only focused frames are measured.
+    const bool focused = window.HasFocus();
+    if (focused && !hadFocus) warmup = 60;
+    hadFocus = focused;
     if (warmup > 0) {
       --warmup;
-    } else {
+    } else if (skipSample) {
+      skipSample = false;  // This frame paid for computing the statistics.
+    } else if (focused) {
       stats.Add(elapsed);
     }
 
@@ -105,6 +120,7 @@ int RunLoop(IGame& game, const AppConfig& config) {
                     game.Title().c_str(), renderer.GpuName().c_str(), width, height, r.average, r.low1, r.low01,
                     renderer.VSync() ? "on" : "off", renderer.DebugMessageCount());
       window.SetTitle(title);
+      skipSample = true;
     }
   }
 

@@ -22,7 +22,7 @@ bool Window::Create(const WindowDesc& desc) {
   windowClass.lpszClassName = "MaxsRedstoneWindowClass";
 
   const ATOM classAtom = RegisterClassExA(&windowClass);
-  if (classAtom == 0) {
+  if (classAtom == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
     return false;
   }
 
@@ -181,6 +181,7 @@ void Window::SetTitle(const char* title) const {
 
 void Window::SetCursorLock(bool lock) {
 #ifdef _WIN32
+  if (lock == m_cursorLocked) return;  // Called every frame, so only act on changes.
   m_cursorLocked = lock;
   if (lock) {
     while (ShowCursor(FALSE) >= 0) {
@@ -258,6 +259,10 @@ LRESULT Window::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPa
     case WM_SYSKEYDOWN:
       if (wParam <= 255) {
         m_keyDown[wParam] = true;
+      }
+      // Let Windows handle Alt+F4.
+      if (message == WM_SYSKEYDOWN && wParam == VK_F4) {
+        return DefWindowProcA(hwnd, message, wParam, lParam);
       }
       return 0;
 
