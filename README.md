@@ -54,3 +54,20 @@ cmake --build build --config Debug
 ```
 
 Run executable from `build`.
+
+## Layout
+
+- `engine/`: the Redstone engine, with a DirectX 12 renderer.
+- `apps/sandbox/`: test program that shows a textured cube (`redstone_sandbox.exe`).
+- `tests/`: run with `ctest --test-dir out/build/dx12 --output-on-failure`
+
+Physics, audio, assets and tools in `engine/src` are still unbuilt scaffolds. This repository contains no game.
+
+## Building and controls
+
+```
+cmake -S . -B out/build
+cmake --build out/build --config Release
+```
+
+Sandbox keys: F2 VSync, F3 stress test, F11 fullscreen, Esc quit. Benchmark Release builds only.
