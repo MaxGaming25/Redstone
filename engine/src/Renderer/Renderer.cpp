@@ -165,6 +165,10 @@ struct Renderer::Impl {
   UINT64 lastSignal = 0;
   UINT frameIndex = 0;
   UINT rtvSize = 0;
+  UINT swapFlags = 0;
+  HANDLE frameReady = nullptr;
+  bool vsync = true;
+  bool tearing = false;
   int width = 0;
   int height = 0;
   Math::Mat4 viewProjection = Math::Mat4::Identity();
@@ -418,6 +422,7 @@ Renderer::Renderer() : impl_(std::make_unique<Impl>()) {}
 Renderer::~Renderer() {
   impl_->WaitIdle();
   if (impl_->fenceEvent) CloseHandle(impl_->fenceEvent);
+  if (impl_->frameReady) CloseHandle(impl_->frameReady);
 }
 
 bool Renderer::Initialize(void* window, const std::wstring& texturePath) {
@@ -440,12 +445,23 @@ bool Renderer::Initialize(void* window, const std::wstring& texturePath) {
   swap.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
   swap.BufferCount = kFrames;
   swap.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+  // Tearing lets VSync-off run past the monitor refresh rate (and use FreeSync).
+  BOOL tearing = FALSE;
+  r.tearing = SUCCEEDED(r.factory->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &tearing,
+                                                       sizeof(tearing))) && tearing;
+  r.swapFlags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+  if (r.tearing) r.swapFlags |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
+  swap.Flags = r.swapFlags;
   ComPtr<IDXGISwapChain1> swapChain;
   if (!r.Check(r.factory->CreateSwapChainForHwnd(r.queue.Get(), hwnd, &swap, nullptr, nullptr, &swapChain),
                "CreateSwapChain") ||
       !r.Check(swapChain.As(&r.swapChain), "SwapChain3")) {
     return false;
   }
+
+  r.factory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
+  r.swapChain->SetMaximumFrameLatency(2);
+  r.frameReady = r.swapChain->GetFrameLatencyWaitableObject();
 
   const auto heap = [&](D3D12_DESCRIPTOR_HEAP_TYPE type, UINT count, D3D12_DESCRIPTOR_HEAP_FLAGS flags,
                         ComPtr<ID3D12DescriptorHeap>& out) {
@@ -490,10 +506,17 @@ bool Renderer::Resize(int width, int height) {
   r.width = width;
   r.height = height;
   return r.Check(r.swapChain->ResizeBuffers(kFrames, static_cast<UINT>(width), static_cast<UINT>(height),
-                                            kColorFormat, 0),
+                                            kColorFormat, r.swapFlags),
                  "ResizeBuffers") &&
          r.CreateTargets();
 }
+
+void Renderer::WaitForFrame() {
+  if (impl_->frameReady) WaitForSingleObjectEx(impl_->frameReady, 1000, TRUE);
+}
+
+void Renderer::SetVSync(bool enabled) { impl_->vsync = enabled; }
+bool Renderer::VSync() const { return impl_->vsync; }
 
 bool Renderer::BeginFrame() {
   Impl& r = *impl_;
@@ -547,7 +570,9 @@ bool Renderer::EndFrame() {
   r.list->ResourceBarrier(1, &barrier);
   if (!r.Submit()) return false;
   r.fenceValues[r.frameIndex] = r.lastSignal;
-  return r.Check(r.swapChain->Present(1, 0), "Present");
+  const UINT interval = r.vsync ? 1 : 0;
+  const UINT flags = !r.vsync && r.tearing ? DXGI_PRESENT_ALLOW_TEARING : 0;
+  return r.Check(r.swapChain->Present(interval, flags), "Present");
 }
 
 const std::string& Renderer::GpuName() const { return impl_->gpuName; }

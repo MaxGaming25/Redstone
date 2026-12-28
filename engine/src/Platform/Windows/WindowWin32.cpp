@@ -106,11 +106,12 @@ bool Window::IsKeyDown(int virtualKey) const {
   if (virtualKey < 0 || virtualKey > 255 || !HasFocus()) {
     return false;
   }
-  if (m_keyDown[virtualKey]) {
-    return true;
+  // Keyboard state comes from window messages. Only mouse buttons are polled,
+  // because their release is not reported when it happens outside the window.
+  if (virtualKey == VK_LBUTTON || virtualKey == VK_RBUTTON) {
+    return (GetAsyncKeyState(virtualKey) & 0x8000) != 0;
   }
-  const SHORT state = GetAsyncKeyState(virtualKey);
-  return (state & 0x8000) != 0;
+  return m_keyDown[virtualKey];
 #else
   (void)virtualKey;
   return false;
@@ -191,6 +192,28 @@ void Window::SetCursorLock(bool lock) {
   }
 #else
   (void)lock;
+#endif
+}
+
+void Window::ToggleFullscreen() {
+#ifdef _WIN32
+  if (!m_hwnd) return;
+  if (!m_fullscreen) {
+    MONITORINFO monitor{sizeof(MONITORINFO)};
+    if (!GetWindowPlacement(m_hwnd, &m_placement) ||
+        !GetMonitorInfoA(MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST), &monitor)) {
+      return;
+    }
+    const RECT& area = monitor.rcMonitor;
+    SetWindowLongPtrA(m_hwnd, GWL_STYLE, WS_POPUP | WS_VISIBLE);
+    SetWindowPos(m_hwnd, HWND_TOP, area.left, area.top, area.right - area.left, area.bottom - area.top,
+                 SWP_FRAMECHANGED);
+  } else {
+    SetWindowLongPtrA(m_hwnd, GWL_STYLE, WS_OVERLAPPEDWINDOW | WS_VISIBLE);
+    SetWindowPlacement(m_hwnd, &m_placement);
+    SetWindowPos(m_hwnd, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+  }
+  m_fullscreen = !m_fullscreen;
 #endif
 }
 

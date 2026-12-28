@@ -18,6 +18,10 @@ public:
   // window is an HWND. texturePath may be any image Windows can read.
   bool Initialize(void* window, const std::wstring& texturePath);
   bool Resize(int width, int height);
+  // Waits until the GPU queue has room. Call before reading input, for low latency.
+  void WaitForFrame();
+  void SetVSync(bool enabled);
+  [[nodiscard]] bool VSync() const;
   bool BeginFrame();
   void SetCamera(const Math::Mat4& view, float fovY = 1.047f);
   void DrawCube(const Math::Mat4& model);

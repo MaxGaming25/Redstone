@@ -19,6 +19,8 @@ public:
     }
     return steps;
   }
+  // How far we are between the last update and the next, from 0 to 1.
+  [[nodiscard]] float Alpha() const { return static_cast<float>(accumulator_ / step_); }
   [[nodiscard]] float Step() const { return static_cast<float>(step_); }
 
 private:

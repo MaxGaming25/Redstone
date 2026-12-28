@@ -14,7 +14,8 @@ public:
   virtual void Initialize() {}
   virtual void Shutdown() {}
   virtual void Update(float dt, const InputState& input) = 0;
-  virtual void Render(Renderer::Renderer& renderer) = 0;
+  // alpha blends the previous and current update, for smooth motion at any frame rate.
+  virtual void Render(Renderer::Renderer& renderer, float alpha) = 0;
   [[nodiscard]] virtual std::string Title() const { return "Redstone"; }
   [[nodiscard]] virtual bool WantsCursorLock() const { return false; }
   [[nodiscard]] virtual bool ShouldQuit() const { return false; }

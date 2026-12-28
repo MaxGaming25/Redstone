@@ -1,6 +1,7 @@
 #include "Core/Application.h"
 
 #include "Core/FixedTimestep.h"
+#include "Core/FrameStats.h"
 #include "Platform/Window.h"
 
 #include <objbase.h>
@@ -31,10 +32,18 @@ int RunLoop(IGame& game, const AppConfig& config) {
   InputState input;
   FixedTimestep timestep;
   auto previous = clock::now();
-  auto statsStart = previous;
-  int frames = 0;
+  auto titleTime = previous;
+  FrameStats stats;
+  int warmup = 60;  // Frames ignored after a change, so startup hitches don't count.
+  int lastWidth = 0;
+  int lastHeight = 0;
+  bool f2WasDown = false;
+  bool f11WasDown = false;
 
   while (window.PumpEvents() && !game.ShouldQuit()) {
+    renderer.WaitForFrame();
+    if (!window.PumpEvents()) break;  // Freshest input after waiting.
+
     const auto now = clock::now();
     const double elapsed = std::chrono::duration<double>(now - previous).count();
     previous = now;
@@ -44,6 +53,18 @@ int RunLoop(IGame& game, const AppConfig& config) {
     float dy = 0.0f;
     window.GetMouseDelta(dx, dy);
     input.AddMouse(dx, dy);
+
+    // F2 toggles VSync, F11 toggles borderless fullscreen.
+    const bool f2 = input.IsDown(VK_F2);
+    const bool f11 = input.IsDown(VK_F11);
+    if (f2 && !f2WasDown) {
+      renderer.SetVSync(!renderer.VSync());
+      stats.Reset();
+      warmup = 60;
+    }
+    if (f11 && !f11WasDown) window.ToggleFullscreen();
+    f2WasDown = f2;
+    f11WasDown = f11;
 
     const int steps = timestep.Advance(elapsed);
     for (int i = 0; i < steps && !game.ShouldQuit(); ++i) {
@@ -60,19 +81,30 @@ int RunLoop(IGame& game, const AppConfig& config) {
       continue;
     }
     if (!renderer.Resize(width, height) || !renderer.BeginFrame()) return fail();
-    game.Render(renderer);
+    game.Render(renderer, timestep.Alpha());
     if (!renderer.EndFrame()) return fail();
 
-    ++frames;
-    const double statsSeconds = std::chrono::duration<double>(now - statsStart).count();
-    if (statsSeconds >= 0.5) {
+    if (width != lastWidth || height != lastHeight) {
+      lastWidth = width;
+      lastHeight = height;
+      stats.Reset();
+      warmup = 60;
+    }
+    if (warmup > 0) {
+      --warmup;
+    } else {
+      stats.Add(elapsed);
+    }
+
+    if (now - titleTime >= std::chrono::seconds(1)) {
+      titleTime = now;
+      const auto r = stats.Compute();
       char title[512];
-      std::snprintf(title, sizeof(title), "%s | %s | %dx%d | %.2f ms (%.0f FPS) | DX debug messages: %u",
-                    game.Title().c_str(), renderer.GpuName().c_str(), width, height,
-                    1000.0 * statsSeconds / frames, frames / statsSeconds, renderer.DebugMessageCount());
+      std::snprintf(title, sizeof(title),
+                    "%s | %s | %dx%d | avg %.0f | 1%% low %.0f | 0.1%% low %.0f FPS | VSync %s (F2) | DX messages: %u",
+                    game.Title().c_str(), renderer.GpuName().c_str(), width, height, r.average, r.low1, r.low01,
+                    renderer.VSync() ? "on" : "off", renderer.DebugMessageCount());
       window.SetTitle(title);
-      frames = 0;
-      statsStart = now;
     }
   }
 

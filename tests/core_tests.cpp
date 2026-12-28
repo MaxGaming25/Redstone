@@ -1,4 +1,5 @@
 #include "Core/FixedTimestep.h"
+#include "Core/FrameStats.h"
 #include "Core/Input.h"
 #include "Engine/ECS.h"
 #include "Math/Math.h"
@@ -12,6 +13,13 @@ int main() {
   CHECK(time.Advance(0.005) == 0);
   CHECK(time.Advance(0.006) == 1);
   CHECK(time.Advance(5.0) <= 10);
+
+  Core::FrameStats stats(1000);
+  for (int i = 0; i < 990; ++i) stats.Add(0.01);
+  for (int i = 0; i < 10; ++i) stats.Add(0.1);
+  const auto result = stats.Compute();
+  CHECK(result.frames == 1000 && result.low1 > 9.9 && result.low1 < 10.1);
+  CHECK(result.average > 91.0 && result.average < 92.0);
 
   Core::InputState input;
   input.SetKey('W', true);

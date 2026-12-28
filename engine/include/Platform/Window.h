@@ -36,6 +36,8 @@ public:
   [[nodiscard]] void* Handle() const;
   void SetTitle(const char* title) const;
   void SetCursorLock(bool lock);
+  // Borderless window covering the current monitor.
+  void ToggleFullscreen();
 
 private:
 #ifdef _WIN32
@@ -50,6 +52,8 @@ private:
   float m_mouseDeltaX = 0.0f;
   float m_mouseDeltaY = 0.0f;
   bool m_cursorLocked = false;
+  bool m_fullscreen = false;
+  WINDOWPLACEMENT m_placement{sizeof(WINDOWPLACEMENT)};
 #endif
 };
 
