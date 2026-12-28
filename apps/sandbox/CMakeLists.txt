@@ -1,0 +1,6 @@
+if(WIN32)
+  add_executable(redstone_sandbox WIN32 main.cpp)
+  target_link_libraries(redstone_sandbox PRIVATE redstone)
+  target_compile_definitions(redstone_sandbox PRIVATE REDSTONE_ASSET_DIR=L"${PROJECT_SOURCE_DIR}/assets")
+  set_target_properties(redstone_sandbox PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+endif()
